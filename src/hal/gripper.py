@@ -21,7 +21,7 @@ if TYPE_CHECKING:
     from .robot import _Robot
 
 
-GRIPPER_ACTUATION_TIME = 1.0  # seconds
+GRIPPER_ACTUATION_TIME = 0.4  # seconds
 GRIPPER_PROGRAM_TIMEOUT = 15.0  # seconds
 RTDE_RESTORE_TIMEOUT = 5.0  # seconds
 CHECK_STEP_TIME = 0.01  # seconds
@@ -159,6 +159,7 @@ class Gripper:
         Open the gripper.
         """
 
+        # return
         self._run("OpenRG2.urp")
 
     def close(self) -> None:
@@ -166,4 +167,5 @@ class Gripper:
         Close the gripper.
         """
 
+        # return
         self._run("CloseRG2.urp")
