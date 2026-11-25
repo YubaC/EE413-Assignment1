@@ -1,16 +1,16 @@
 import time
-from hal import CONVEYOR_Y
 
-from .state import state
+from hal import CONVEYOR_Y
 
 from .movement import (
     conveyor_drop2conveyor_pick_up,
     conveyor_pick_up2pallet,
     movement_main,
     pallet2stack,
-    stack2conveyor_drop,
     safeconveyor_drop2conveyor_pick_up,
+    stack2conveyor_drop,
 )
+from .state import state
 
 
 def pallet_A():
