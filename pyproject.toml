@@ -8,6 +8,7 @@ dependencies = [
     "ur-rtde==1.6.5",
     "mediapipe",
     "opencv-python",
+    "cv2-enumerate-cameras>=1.4.0",
 ]
 
 [tool.uv]

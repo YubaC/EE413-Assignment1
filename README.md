@@ -91,3 +91,20 @@ Name test files `*_test.py` so pytest can discover them. Run the test suite from
 - `uv run poe sim` - Run the main program against URSim.
 - `uv run poe sim-up` - Start URSim in the background.
 - `uv run poe sim-down` - Stop URSim.
+
+
+## QR and gesture recipe selection
+
+Run `uv run python src/main.py --dry-run` to select a camera, scan a QR code
+containing exactly `pallet_A`, and confirm with Thumbs Up. This mode never
+imports the robot HAL or sends hardware commands. Thumbs Down discards the QR inside the blocking scanner without reopening the
+camera; remove it from view before showing the next QR. The scanner returns only
+a confirmed QR string, or `None` on cancellation. Unknown confirmed QR contents
+restart the scan session in main, including camera selection.
+Press `q` in the camera window to cancel.
+
+`uv run poe robot` runs the confirmed recipe on `ROBOT_HOST`. Only `pallet_A`
+is currently registered, using the HAL and movement modules from the local
+`feat/movement` branch. The process exits after one recipe. Validate the existing
+movement recipe and its coordinates before using hardware; the dry run tests
+selection and dispatch, not the robot trajectory.

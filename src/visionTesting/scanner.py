@@ -1,22 +1,27 @@
-from pathlib import Path
 import time
+from pathlib import Path
+
 import cv2
 import mediapipe as mp
 from mediapipe.tasks import python
 from mediapipe.tasks.python import vision
 
+from visionTesting.camera import select_camera
+
 reader = cv2.QRCodeDetector()
 latest_result = None
+latest_result_timestamp = -1
 
 
 def render_callback(result, output_image: mp.Image, timestamp_ms: int):
-    global latest_result
+    global latest_result, latest_result_timestamp
     latest_result = result
+    latest_result_timestamp = timestamp_ms
 
 
 def readCode(frame):
     try:
-        data, bbox, _ = reader.detectAndDecode(frame)
+        data, _bbox, _ = reader.detectAndDecode(frame)
         if data:
             return data
     except cv2.error:
@@ -25,14 +30,18 @@ def readCode(frame):
     return None
 
 
-def readGesture(frame, recognizer):
+def readGesture(frame, recognizer, *, after_timestamp_ms=0):
     rgb_frame = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
     mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb_frame)
-    frame_timestamp_ms = int(time.time() * 1000)
+    frame_timestamp_ms = time.monotonic_ns() // 1_000_000
 
     recognizer.recognize_async(mp_image, frame_timestamp_ms)
 
-    if latest_result is not None and latest_result.gestures:
+    if (
+        latest_result is not None
+        and latest_result_timestamp >= after_timestamp_ms
+        and latest_result.gestures
+    ):
         for hand_index, hand_gestures in enumerate(latest_result.gestures):
             if hand_gestures:
                 top_gesture = hand_gestures[0]
@@ -41,8 +50,14 @@ def readGesture(frame, recognizer):
 
                 text = f"Hand {hand_index}: {gesture_name} ({score:.2f})"
                 cv2.putText(
-                    frame, text, (10, 50 + (hand_index * 40)),
-                    cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 255, 0), 2, cv2.LINE_AA
+                    frame,
+                    text,
+                    (10, 50 + (hand_index * 40)),
+                    cv2.FONT_HERSHEY_SIMPLEX,
+                    1,
+                    (0, 255, 0),
+                    2,
+                    cv2.LINE_AA,
                 )
 
                 if gesture_name == "Thumb_Up":
@@ -52,7 +67,13 @@ def readGesture(frame, recognizer):
     return None
 
 
-def main():
+def main() -> str | None:
+    """Block until a QR is confirmed with Thumbs Up, or return None on q.
+
+    Thumbs Down discards the current QR and keeps scanning with the same camera.
+    Remove the rejected QR from view before presenting another one. Camera or
+    recognition errors propagate after releasing resources.
+    """
     # Portable path anchored to this script's folder (works on any laptop)
     model_path = Path(__file__).resolve().parent / "task" / "gesture_recognizer.task"
 
@@ -62,52 +83,69 @@ def main():
         result_callback=render_callback,
     )
 
-    cap = cv2.VideoCapture(0)
+    cap = select_camera()
+    global latest_result, latest_result_timestamp
+    latest_result = None
+    latest_result_timestamp = -1
     qrCode = None
-    gesture = None
-    taskToComplete = None
+    waiting_for_clear = False
+    confirmation_started = 0
 
-    with vision.GestureRecognizer.create_from_options(options) as recognizer:
-        while cap.isOpened():
-            ret, frame = cap.read()
-            if not ret:
-                break
+    try:
+        print("Initializing gesture recognizer...", flush=True)
+        with vision.GestureRecognizer.create_from_options(options) as recognizer:
+            print(
+                "Detection started. Press q in the camera window to quit.", flush=True
+            )
+            while cap.isOpened():
+                ret, frame = cap.read()
+                if not ret:
+                    raise RuntimeError("Camera opened but failed to read a frame.")
 
-            #scan until a QR code is detected
-            if qrCode is None:
-                qrCode = readCode(frame)
-                if qrCode is not None:
-                    print("QR Code detected:", qrCode)
-                    print("Show Thumbs Up to confirm or Thumbs Down to skip...")
+                # Require removal after rejection so the same visible QR isn't
+                # immediately selected again.
+                if waiting_for_clear:
+                    waiting_for_clear = readCode(frame) is not None
+                elif qrCode is None:
+                    qrCode = readCode(frame)
+                    if qrCode is not None:
+                        confirmation_started = time.monotonic_ns() // 1_000_000
+                        latest_result = None
+                        print("QR Code detected:", qrCode)
+                        print("Show Thumbs Up to confirm or Thumbs Down to skip...")
 
-            # once QR code is found scan frames for a gesture
-            elif gesture is None:
-                cv2.putText(
-                    frame, f"QR: {qrCode} - Show Thumb Up/Down", (10, 30),
-                    cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 255, 0), 2
-                )
-                gesture = readGesture(frame, recognizer)
+                # once QR code is found scan frames for a gesture
+                else:
+                    cv2.putText(
+                        frame,
+                        f"QR: {qrCode} - Show Thumb Up/Down",
+                        (10, 30),
+                        cv2.FONT_HERSHEY_SIMPLEX,
+                        0.7,
+                        (255, 255, 0),
+                        2,
+                    )
+                    gesture = readGesture(
+                        frame, recognizer, after_timestamp_ms=confirmation_started
+                    )
 
-                if gesture == "Thumbs up":
-                    taskToComplete = qrCode
-                    print("Gesture detected:", gesture)
-                    print("Carrying out Pallet", qrCode)
-                    time.sleep(3)
+                    if gesture == "Thumbs up":
+                        print("Gesture detected:", gesture)
+                        print("Confirmed QR content:", qrCode)
+                        return qrCode
+
+                    elif gesture == "Thumbs down":
+                        print("Gesture detected:", gesture)
+                        print("Remove this QR code, then show the next one...")
+                        qrCode = None
+                        latest_result = None
+                        waiting_for_clear = True
+
+                cv2.imshow("Detection", frame)
+                if cv2.waitKey(1) & 0xFF == ord("q"):
                     break
 
-                elif gesture == "Thumbs down":
-                    taskToComplete = "Next QR Code"
-                    print("Gesture detected:", gesture)
-                    print("Showing next QR code...")
-                    break
-
-            cv2.imshow("Detection", frame)
-            if cv2.waitKey(1) & 0xFF == ord("q"):
-                break
-
-    cap.release()
-    cv2.destroyAllWindows()
-    return taskToComplete
-
-
-
+    finally:
+        cap.release()
+        cv2.destroyAllWindows()
+    return None
