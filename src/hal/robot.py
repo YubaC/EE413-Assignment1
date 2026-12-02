@@ -8,7 +8,7 @@ from dashboard_client import DashboardClient
 
 from .gripper import Gripper
 
-ROBOT_HOST = os.getenv("ROBOT_HOST")
+ROBOT_HOST = os.getenv("ROBOT_HOST") or "192.168.77.2"
 
 
 class _Robot:
@@ -49,10 +49,17 @@ class _Robot:
             RuntimeError: If failed to connect to robot or any of the robot
                 interfaces fail to connect.
         """
+        def report(stage: str) -> None:
+            print(f"[Robot {ROBOT_HOST}] Connecting: {stage}", flush=True)
+
         try:
+            report("RTDE control")
             self.control = rtde_control.RTDEControlInterface(ROBOT_HOST)
+            report("RTDE receive")
             self.receive = rtde_receive.RTDEReceiveInterface(ROBOT_HOST)
+            report("RTDE I/O")
             self.io = rtde_io.RTDEIOInterface(ROBOT_HOST)
+            report("Dashboard")
             self.dashboard = DashboardClient(ROBOT_HOST)
             self.dashboard.connect(5000)
 
@@ -73,6 +80,7 @@ class _Robot:
 
         self.gripper = Gripper(self)
         self.connected = True
+        print(f"[Robot {ROBOT_HOST}] Connected", flush=True)
 
     def disconnect(self):
         """

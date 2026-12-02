@@ -76,19 +76,57 @@ def test_recipe_cleanup_after_failure(monkeypatch, entry):
     robot = Mock()
     conveyor = Mock()
     recipe = Mock(side_effect=RuntimeError("motion failed"))
+    move = Mock()
     monkeypatch.setitem(
         sys.modules, "hal", SimpleNamespace(ROBOT=robot, CONVEYOR_Y=conveyor)
     )
     monkeypatch.setitem(
-        sys.modules, "movement.pallets", SimpleNamespace(pallet_A=recipe)
+        sys.modules, "movement.movement", SimpleNamespace(movement_main=move)
+    )
+    monkeypatch.setitem(
+        sys.modules,
+        "movement.pallets",
+        SimpleNamespace(pallet_A=recipe, pallet_B=Mock()),
     )
     with pytest.raises(RuntimeError, match="motion failed"):
         entry["execute_recipe"]("pallet_A")
     robot.gripper.open.assert_called_once()
     recipe.assert_called_once()
+    move.assert_not_called()
     conveyor.stop.assert_called_once()
     robot.control.stopScript.assert_called_once()
     robot.disconnect.assert_called_once()
+
+
+@pytest.mark.parametrize("recipe_id", ["pallet_A", "pallet_B"])
+def test_successful_recipe_parks_before_disconnect(monkeypatch, entry, recipe_id):
+    import sys
+    from types import SimpleNamespace
+    from unittest.mock import Mock, call
+
+    commands = Mock()
+    monkeypatch.setitem(
+        sys.modules,
+        "hal",
+        SimpleNamespace(ROBOT=commands.robot, CONVEYOR_Y=commands.belt),
+    )
+    monkeypatch.setitem(
+        sys.modules, "movement.movement", SimpleNamespace(movement_main=commands.move)
+    )
+    monkeypatch.setitem(
+        sys.modules,
+        "movement.pallets",
+        SimpleNamespace(pallet_A=commands.pallet_A, pallet_B=commands.pallet_B),
+    )
+    entry["execute_recipe"](recipe_id)
+    assert commands.mock_calls == [
+        call.robot.gripper.open(),
+        getattr(call, recipe_id)(),
+        call.move(name="safe_above_pallet", level_data=0),
+        call.belt.stop(),
+        call.robot.control.stopScript(),
+        call.robot.disconnect(),
+    ]
 
 
 def test_dry_run_never_imports_hardware(monkeypatch, entry):

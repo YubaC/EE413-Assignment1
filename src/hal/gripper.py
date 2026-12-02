@@ -72,21 +72,22 @@ class Gripper:
         # If it fails, try to restore control.
         try:
             self._robot.dashboard.loadURP(program_name)
+            self._wait_until_stopped()
             self._robot.dashboard.play()
 
-        except Exception:
+        except Exception as exc:
+            exc.add_note(f"Failed to load/start gripper program {program_name!r}.")
+            exc.add_note(self._failure_details())
             try:
-                if self._robot.dashboard.programState().strip().startswith("STOPPED"):
+                if self._execution_status()[1]:
                     self._restore_control()
-
-            except Exception:  # noqa: BLE001, S110
-                # Preserve the original failure if recovery also fails.
-                # Ignore the new exception and re-raise the original one.
-                # TODO: Log recovery failures without replacing the original exception.
-                pass
-
-            # If we reach here, it means the gripper program failed and we couldn't restore control.
-            # So we raise the original exception to indicate the failure.
+                else:
+                    exc.add_note(
+                        "RTDE recovery skipped: controller is not fully stopped."
+                    )
+            except Exception as recovery_error:  # noqa: BLE001 - retain original failure
+                exc.add_note(f"RTDE recovery also failed: {recovery_error}")
+            # Never retry play: the failed command may already have had effects.
             raise
 
         # Wait for the gripper actuation time to allow the gripper to complete
@@ -111,19 +112,56 @@ class Gripper:
 
         deadline = time.monotonic() + GRIPPER_PROGRAM_TIMEOUT
 
-        # Wait for the program to stop
         while True:
-            state = self._robot.dashboard.programState().strip()
-            if state.startswith("STOPPED"):
-                break
-
-            if not state.startswith("PLAYING"):
+            state, stopped = self._execution_status()
+            if stopped:
+                return
+            if state.split(maxsplit=1)[:1] not in (["STOPPED"], ["PLAYING"]):
                 raise RuntimeError(f"Unexpected gripper program state: {state}")
-
             if time.monotonic() >= deadline:
-                raise TimeoutError("Gripper program still running; RTDE not restored.")
-
+                raise TimeoutError(
+                    "Controller execution did not stop; RTDE not restored. "
+                    + self._failure_details()
+                )
             time.sleep(CHECK_STEP_TIME)
+
+    def _execution_status(self) -> tuple[str, bool]:
+        """Dashboard program state alone does not track a running RTDE script."""
+        dashboard = self._robot.dashboard
+        state = dashboard.programState().strip()
+        dashboard_running = dashboard.running()
+        control_running = self._robot.control.isProgramRunning()
+        stopped = (
+            state.split(maxsplit=1)[:1] == ["STOPPED"]
+            and not dashboard_running
+            and not control_running
+        )
+        return state, stopped
+
+    def _failure_details(self) -> str:
+        """Best-effort read-only diagnostics; never mask the original failure."""
+        dashboard = self._robot.dashboard
+        details = []
+        for name in (
+            "getLoadedProgram",
+            "programState",
+            "running",
+            "robotmode",
+            "safetystatus",
+            "isInRemoteControl",
+        ):
+            try:
+                value = getattr(dashboard, name)()
+            except Exception as error:  # noqa: BLE001 - diagnostics must not mask failure
+                value = f"unavailable ({error})"
+            details.append(f"{name}={value}")
+        try:
+            details.append(
+                f"RTDE program running={self._robot.control.isProgramRunning()}"
+            )
+        except Exception as error:  # noqa: BLE001 - diagnostics must not mask failure
+            details.append(f"RTDE program running=unavailable ({error})")
+        return "; ".join(details)
 
     def _restore_control(self) -> None:
         """
@@ -137,11 +175,12 @@ class Gripper:
         """
 
         control = self._robot.control
-        dashboard = self._robot.dashboard
 
-        state = dashboard.programState().strip()
-        if not state.startswith("STOPPED"):
-            raise RuntimeError(f"Cannot restore RTDE while program state is: {state}")
+        state, stopped = self._execution_status()
+        if not stopped:
+            raise RuntimeError(
+                f"Cannot restore RTDE while controller execution is active: {state}"
+            )
 
         if not control.reuploadScript():
             raise RuntimeError("Failed to upload RTDE control script.")
@@ -162,10 +201,16 @@ class Gripper:
         # return
         self._run("OpenRG2.urp")
 
+    def release(self) -> None:
+        """Open partially to release a cube without fully spreading the fingers."""
+
+        # return
+        self._run("OpenRG2_45.urp")
+
     def close(self) -> None:
         """
         Close the gripper.
         """
 
         # return
-        self._run("CloseRG2.urp")
+        self._run("CloseRG2_39.urp")

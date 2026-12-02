@@ -4,7 +4,7 @@ import argparse
 import os
 
 # QR payloads are exact recipe identifiers, never Python code or file paths.
-RECIPES = {"pallet_A": "Pallet A"}
+RECIPES = {"pallet_A": "Pallet A", "pallet_B": "Pallet B"}
 
 
 def execute_recipe(recipe_id, *, dry_run=False):
@@ -16,12 +16,14 @@ def execute_recipe(recipe_id, *, dry_run=False):
 
     # Importing HAL connects to the robot, so defer it until after confirmation.
     from hal import CONVEYOR_Y, ROBOT
-    from movement.pallets import pallet_A
+    from movement.movement import movement_main
+    from movement.pallets import pallet_A, pallet_B
 
-    actions = {"pallet_A": pallet_A}
+    actions = {"pallet_A": pallet_A, "pallet_B": pallet_B}
     try:
         ROBOT.gripper.open()
         actions[recipe_id]()
+        movement_main(name="safe_above_pallet", level_data=0)
     finally:
         try:
             CONVEYOR_Y.stop()
@@ -63,3 +65,12 @@ if __name__ == "__main__":
     )
     args = parser.parse_args()
     main(dry_run=args.dry_run)
+
+
+# from hal import CONVEYOR_Y
+# import time
+
+# CONVEYOR_Y.move_distance(0.24)
+# CONVEYOR_Y.start()
+# time.sleep(1.482)
+# CONVEYOR_Y.stop()
